@@ -1,0 +1,110 @@
+# PIPELINE DEFINITION
+# Name: preprocessing
+# Inputs:
+#    input_dataset: system.Dataset
+# Outputs:
+#    preprocessed_dataset: system.Dataset
+components:
+  comp-preprocessing:
+    executorLabel: exec-preprocessing
+    inputDefinitions:
+      artifacts:
+        input_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+    outputDefinitions:
+      artifacts:
+        preprocessed_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+deploymentSpec:
+  executors:
+    exec-preprocessing:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - preprocessing
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.7.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef preprocessing(\n    input_dataset: Input[Dataset],\n    preprocessed_dataset:\
+          \ Output[Dataset],\n):\n    \"\"\"\n    Preprocesses the dataset for training.\n\
+          \n    References:\n    - StandardScaler: https://scikit-learn.org/stable/modules/generated/sklearn.preprocessing.StandardScaler.html\n\
+          \    - LabelEncoder: https://scikit-learn.org/stable/modules/generated/sklearn.preprocessing.LabelEncoder.html\n\
+          \    - KFP Input/Output: https://www.kubeflow.org/docs/components/pipelines/v2/data-types/artifacts/\n\
+          \    \"\"\"\n    import pandas as pd\n    from sklearn.preprocessing import\
+          \ StandardScaler, LabelEncoder\n    import logging\n\n    logging.basicConfig(level=logging.INFO)\n\
+          \    logging.info(\"Starting preprocessing...\")\n\n    # Load the dataset\n\
+          \    df = pd.read_csv(input_dataset.path)\n    logging.info(f\"Loaded dataset\
+          \ with shape: {df.shape}\")\n\n    # Identify categorical and numerical\
+          \ columns\n    categorical_cols = df.select_dtypes(include=['object']).columns.tolist()\n\
+          \    numerical_cols = df.select_dtypes(include=['int64', 'float64']).columns.tolist()\n\
+          \n    # Remove target column from numerical cols for scaling\n    from src.config\
+          \ import TARGET_COLUMN\n    if TARGET_COLUMN in numerical_cols:\n      \
+          \  numerical_cols.remove(TARGET_COLUMN)\n\n    logging.info(f\"Categorical\
+          \ columns: {categorical_cols}\")\n    logging.info(f\"Numerical columns:\
+          \ {numerical_cols}\")\n\n    # Encode categorical features using LabelEncoder\n\
+          \    le = LabelEncoder()\n    for col in categorical_cols:\n        df[col]\
+          \ = le.fit_transform(df[col])\n\n    # Scale numerical features using StandardScaler\
+          \ (z-score normalization)\n    scaler = StandardScaler()\n    df[numerical_cols]\
+          \ = scaler.fit_transform(df[numerical_cols])\n\n    # Save preprocessed\
+          \ dataset\n    df.to_csv(preprocessed_dataset.path, index=False)\n    logging.info(f\"\
+          Preprocessed dataset saved to: {preprocessed_dataset.path}\")\n    logging.info(\"\
+          Preprocessing completed!\")\n\n"
+        image: us-central1-docker.pkg.dev/vertex-ai-484314/vertex-ai-pipeline-example/training:latest
+pipelineInfo:
+  name: preprocessing
+root:
+  dag:
+    outputs:
+      artifacts:
+        preprocessed_dataset:
+          artifactSelectors:
+          - outputArtifactKey: preprocessed_dataset
+            producerSubtask: preprocessing
+    tasks:
+      preprocessing:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-preprocessing
+        inputs:
+          artifacts:
+            input_dataset:
+              componentInputArtifact: input_dataset
+        taskInfo:
+          name: preprocessing
+  inputDefinitions:
+    artifacts:
+      input_dataset:
+        artifactType:
+          schemaTitle: system.Dataset
+          schemaVersion: 0.0.1
+  outputDefinitions:
+    artifacts:
+      preprocessed_dataset:
+        artifactType:
+          schemaTitle: system.Dataset
+          schemaVersion: 0.0.1
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.7.0

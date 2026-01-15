@@ -1,0 +1,183 @@
+# PIPELINE DEFINITION
+# Name: evaluation
+# Inputs:
+#    model: system.Model
+#    preprocessed_dataset: system.Dataset
+# Outputs:
+#    evaluation-metrics: system.Metrics
+#    html: system.HTML
+#    metrics: system.Metrics
+components:
+  comp-evaluation:
+    executorLabel: exec-evaluation
+    inputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        preprocessed_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+    outputDefinitions:
+      artifacts:
+        html:
+          artifactType:
+            schemaTitle: system.HTML
+            schemaVersion: 0.0.1
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+deploymentSpec:
+  executors:
+    exec-evaluation:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - evaluation
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.7.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef evaluation(\n    model: Input[Model],\n    preprocessed_dataset:\
+          \ Input[Dataset],\n    metrics: Output[Metrics],\n    html: Output[HTML]\n\
+          ):\n    \"\"\"\n    Evaluates the model's performance and generates visualizations.\n\
+          \n    References:\n    - Sklearn Metrics: https://scikit-learn.org/stable/modules/model_evaluation.html\n\
+          \    - Matplotlib: https://matplotlib.org/stable/api/_as_gen/matplotlib.pyplot.html\n\
+          \    - KFP HTML Artifacts: https://www.kubeflow.org/docs/components/pipelines/v2/data-types/artifacts/\n\
+          \    \"\"\"\n    import pandas as pd\n    import joblib\n    import matplotlib.pyplot\
+          \ as plt\n    from sklearn.model_selection import train_test_split\n   \
+          \ from sklearn.metrics import mean_squared_error, r2_score, mean_absolute_error\n\
+          \    import logging\n    import base64\n    from io import BytesIO\n\n \
+          \   logging.basicConfig(level=logging.INFO)\n    logging.info(\"Starting\
+          \ evaluation...\")\n\n    # Load the model and dataset\n    rf_model = joblib.load(model.path)\n\
+          \    df = pd.read_csv(preprocessed_dataset.path)\n\n    # Split features\
+          \ and target\n    from src.config import TARGET_COLUMN\n    X = df.drop(columns=[TARGET_COLUMN])\n\
+          \    y = df[TARGET_COLUMN]\n\n    # Use same split as training for consistency\n\
+          \    X_train, X_test, y_train, y_test = train_test_split(\n        X, y,\
+          \ test_size=0.2, random_state=42\n    )\n\n    # Make predictions\n    y_pred\
+          \ = rf_model.predict(X_test)\n\n    # Calculate metrics\n    mse = mean_squared_error(y_test,\
+          \ y_pred)\n    rmse = mse ** 0.5\n    mae = mean_absolute_error(y_test,\
+          \ y_pred)\n    r2 = r2_score(y_test, y_pred)\n\n    # Log metrics to Vertex\
+          \ AI\n    metrics.log_metric(\"mse\", mse)\n    metrics.log_metric(\"rmse\"\
+          , rmse)\n    metrics.log_metric(\"mae\", mae)\n    metrics.log_metric(\"\
+          r2_score\", r2)\n\n    logging.info(f\"MSE: {mse:.2f}\")\n    logging.info(f\"\
+          RMSE: {rmse:.2f}\")\n    logging.info(f\"MAE: {mae:.2f}\")\n    logging.info(f\"\
+          R2 Score: {r2:.4f}\")\n\n    # Create visualization\n    fig, axes = plt.subplots(1,\
+          \ 2, figsize=(14, 5))\n\n    # Plot 1: Actual vs Predicted scatter plot\n\
+          \    axes[0].scatter(y_test, y_pred, alpha=0.5)\n    axes[0].plot([y_test.min(),\
+          \ y_test.max()], [y_test.min(), y_test.max()], 'r--', lw=2)\n    axes[0].set_xlabel('Actual\
+          \ Price')\n    axes[0].set_ylabel('Predicted Price')\n    axes[0].set_title('Actual\
+          \ vs Predicted Prices')\n\n    # Plot 2: Feature Importance bar chart\n\
+          \    feature_importance = pd.DataFrame({\n        'feature': X.columns,\n\
+          \        'importance': rf_model.feature_importances_\n    }).sort_values('importance',\
+          \ ascending=True)\n\n    axes[1].barh(feature_importance['feature'], feature_importance['importance'])\n\
+          \    axes[1].set_xlabel('Importance')\n    axes[1].set_title('Feature Importance')\n\
+          \n    plt.tight_layout()\n\n    # Save plot to base64 for embedding in HTML\n\
+          \    buffer = BytesIO()\n    plt.savefig(buffer, format='png', dpi=100,\
+          \ bbox_inches='tight')\n    buffer.seek(0)\n    img_base64 = base64.b64encode(buffer.read()).decode('utf-8')\n\
+          \    plt.close()\n\n    # Create HTML report\n    html_content = f\"\"\"\
+          \n    <!DOCTYPE html>\n    <html>\n    <head>\n        <title>Model Evaluation\
+          \ Report</title>\n        <style>\n            body {{ font-family: Arial,\
+          \ sans-serif; margin: 40px; }}\n            h1 {{ color: #333; }}\n    \
+          \        .metrics {{ background: #f5f5f5; padding: 20px; border-radius:\
+          \ 8px; margin: 20px 0; }}\n            .metric {{ margin: 10px 0; }}\n \
+          \           .metric-name {{ font-weight: bold; color: #555; }}\n       \
+          \     .metric-value {{ color: #2196F3; font-size: 1.2em; }}\n          \
+          \  img {{ max-width: 100%; margin: 20px 0; }}\n        </style>\n    </head>\n\
+          \    <body>\n        <h1>House Price Prediction - Model Evaluation Report</h1>\n\
+          \n        <div class=\"metrics\">\n            <h2>Performance Metrics</h2>\n\
+          \            <div class=\"metric\">\n                <span class=\"metric-name\"\
+          >Mean Squared Error (MSE):</span>\n                <span class=\"metric-value\"\
+          >{mse:,.2f}</span>\n            </div>\n            <div class=\"metric\"\
+          >\n                <span class=\"metric-name\">Root Mean Squared Error (RMSE):</span>\n\
+          \                <span class=\"metric-value\">{rmse:,.2f}</span>\n     \
+          \       </div>\n            <div class=\"metric\">\n                <span\
+          \ class=\"metric-name\">Mean Absolute Error (MAE):</span>\n            \
+          \    <span class=\"metric-value\">{mae:,.2f}</span>\n            </div>\n\
+          \            <div class=\"metric\">\n                <span class=\"metric-name\"\
+          >R\xB2 Score:</span>\n                <span class=\"metric-value\">{r2:.4f}</span>\n\
+          \            </div>\n        </div>\n\n        <h2>Visualizations</h2>\n\
+          \        <img src=\"data:image/png;base64,{img_base64}\" alt=\"Model Evaluation\
+          \ Plots\">\n    </body>\n    </html>\n    \"\"\"\n\n    with open(html.path,\
+          \ 'w') as f:\n        f.write(html_content)\n\n    logging.info(f\"Evaluation\
+          \ report saved to: {html.path}\")\n    logging.info(\"Evaluation completed!\"\
+          )\n\n"
+        image: us-central1-docker.pkg.dev/vertex-ai-484314/vertex-ai-pipeline-example/training:latest
+pipelineInfo:
+  name: evaluation
+root:
+  dag:
+    outputs:
+      artifacts:
+        evaluation-metrics:
+          artifactSelectors:
+          - outputArtifactKey: metrics
+            producerSubtask: evaluation
+        html:
+          artifactSelectors:
+          - outputArtifactKey: html
+            producerSubtask: evaluation
+        metrics:
+          artifactSelectors:
+          - outputArtifactKey: metrics
+            producerSubtask: evaluation
+    tasks:
+      evaluation:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-evaluation
+        inputs:
+          artifacts:
+            model:
+              componentInputArtifact: model
+            preprocessed_dataset:
+              componentInputArtifact: preprocessed_dataset
+        taskInfo:
+          name: evaluation
+  inputDefinitions:
+    artifacts:
+      model:
+        artifactType:
+          schemaTitle: system.Model
+          schemaVersion: 0.0.1
+      preprocessed_dataset:
+        artifactType:
+          schemaTitle: system.Dataset
+          schemaVersion: 0.0.1
+  outputDefinitions:
+    artifacts:
+      evaluation-metrics:
+        artifactType:
+          schemaTitle: system.Metrics
+          schemaVersion: 0.0.1
+      html:
+        artifactType:
+          schemaTitle: system.HTML
+          schemaVersion: 0.0.1
+      metrics:
+        artifactType:
+          schemaTitle: system.Metrics
+          schemaVersion: 0.0.1
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.7.0
